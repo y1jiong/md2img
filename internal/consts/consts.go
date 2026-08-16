@@ -4,7 +4,7 @@ import "runtime"
 
 const (
 	ProjName = "md2img"
-	Version  = "0.3.6"
+	Version  = "0.3.7"
 )
 
 var (
