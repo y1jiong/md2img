@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
@@ -80,37 +80,49 @@ func URL(url string, width int64, mobile bool, wait time.Duration) ([]byte, erro
 	defer cancel()
 
 	// 运行Chrome任务
-	if err := chromedp.Run(ctx, chromedp.Tasks{
-		emulation.SetDeviceMetricsOverride(width, 0, 2, mobile),
+	if err := chromedp.Do(ctx,
+		setDeviceMetrics(width, mobile),
 		chromedp.Navigate(url),
 		chromedp.WaitReady("body"),
-		chromedp.Poll(`document.readyState === 'complete'`, nil),
-	}); err != nil {
+		chromedp.Poll[chromedp.Void](`document.readyState === 'complete'`),
+	); err != nil {
 		return nil, fmt.Errorf("浏览器渲染失败: %w", err)
 	}
 
 	if !strings.HasPrefix(url, fileUrlPrefix) {
-		if err := chromedp.Run(ctx, waitForDOMStable(150, time.Second)); err != nil {
+		if err := chromedp.Do(ctx, waitForDOMStable(150, time.Second)); err != nil {
 			return nil, fmt.Errorf("DOM稳定性检查失败: %w", err)
 		}
 	}
-
-	// 用于存储屏幕截图的字节数组
-	var buf []byte
 
 	// 等待额外的时间以确保所有动态内容加载完成
 	util.Sleep(ctx, wait)
 
 	// 执行截图任务
-	if err := chromedp.Run(ctx, chromedp.FullScreenshot(&buf, 100)); err != nil {
+	buf, err := chromedp.Run(ctx, chromedp.FullScreenshot(100))
+	if err != nil {
 		return nil, fmt.Errorf("截图失败: %w", err)
 	}
 
 	return buf, nil
 }
 
-func waitForDOMStable(settleDelayMS int, timeout time.Duration) chromedp.ActionFunc {
-	return func(ctx context.Context) error {
+// setDeviceMetrics 设置页面视口宽高、缩放比例以及是否模拟移动端设备。
+func setDeviceMetrics(width int64, mobile bool) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+		_, err := cdp.Call(ctx, t, emulation.SetDeviceMetricsOverride,
+			emulation.SetDeviceMetricsOverrideParams{
+				Width:             width,
+				Height:            0,
+				DeviceScaleFactor: 2,
+				Mobile:            mobile,
+			})
+		return err
+	})
+}
+
+func waitForDOMStable(settleDelayMS int, timeout time.Duration) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
 		const script = `
 new Promise(resolve => {
 	let timeout;
@@ -132,15 +144,13 @@ new Promise(resolve => {
 		ctx, cancel := context.WithTimeout(ctx, timeout+500*time.Millisecond)
 		defer cancel()
 
-		if err := chromedp.Evaluate(
+		_, err := chromedp.Evaluate[chromedp.Void](
 			fmt.Sprintf(script, settleDelayMS, int(timeout.Milliseconds())),
-			nil,
-			func(p *runtime.EvaluateParams) *runtime.EvaluateParams {
-				return p.WithAwaitPromise(true)
-			},
-		).Do(ctx); err != nil && !errors.Is(err, context.DeadlineExceeded) {
+			chromedp.EvalAwaitPromise,
+		)(ctx, t)
+		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
 		return nil
-	}
+	})
 }
