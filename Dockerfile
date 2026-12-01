@@ -4,8 +4,9 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 ARG TARGETOS TARGETARCH
+ARG GIT_TAG
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags="-s -w -buildid=" -o /out/md2img .
+    go build -trimpath -buildvcs=false -ldflags="-s -w -buildid= -X md2img/internal/consts.GitTag=${GIT_TAG}" -o /out/md2img .
 
 FROM alpine:3
 RUN apk upgrade --no-cache --available && \
