@@ -33,3 +33,13 @@
 <script src="https://s4.zstatic.net/ajax/libs/mathjax/4.1.3/tex-svg.min.js"
         integrity="sha512-661mQnoDf7gy2/E2Gt2Vnt1W2xBQ8CVeESRa4pzj4AzzHKKWq39H5kJQTU3CckRBDCNOcWOL9vCIMafOVPdYbA=="
         crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script>
+    window.__md2imgMathJaxReady = (async () => {
+        if (!window.MathJax?.startup?.promise) {
+            throw new Error('MathJax failed to load');
+        }
+        await window.MathJax.startup.promise;
+    })();
+    // 浏览器稍后会 await 原 Promise 并报告错误，先避免未处理拒绝。
+    window.__md2imgMathJaxReady.catch(() => {});
+</script>

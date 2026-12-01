@@ -2,11 +2,10 @@ package browser
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"log"
 	"md2img/util"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -89,14 +88,20 @@ func URL(url string, width int64, mobile bool, wait time.Duration) ([]byte, erro
 		return nil, fmt.Errorf("浏览器渲染失败: %w", err)
 	}
 
-	if !strings.HasPrefix(url, fileUrlPrefix) {
-		if err := chromedp.Do(ctx, waitForDOMStable(150, time.Second)); err != nil {
-			return nil, fmt.Errorf("DOM稳定性检查失败: %w", err)
-		}
+	// 用户指定的额外等待放在最终检查前，避免等待期间启动的排版尚未完成。
+	util.Sleep(ctx, wait)
+	if err := chromedp.Do(ctx, waitForRenderReady()); err != nil {
+		return nil, fmt.Errorf("等待页面排版完成失败: %w", err)
 	}
 
-	// 等待额外的时间以确保所有动态内容加载完成
-	util.Sleep(ctx, wait)
+	// 所有来源（包括 file://）均进行尽力而为的稳定检查。
+	stable, err := chromedp.Run(ctx, waitForDOMStable(150*time.Millisecond, time.Second))
+	if err != nil {
+		return nil, fmt.Errorf("DOM稳定性检查失败: %w", err)
+	}
+	if !stable {
+		log.Println("DOM稳定性检查达到等待上限，按当前页面截图")
+	}
 
 	// 执行截图任务
 	buf, err := chromedp.Run(ctx, chromedp.FullScreenshot(100))
@@ -118,39 +123,5 @@ func setDeviceMetrics(width int64, mobile bool) chromedp.Action[chromedp.Void] {
 				Mobile:            mobile,
 			})
 		return err
-	})
-}
-
-func waitForDOMStable(settleDelayMS int, timeout time.Duration) chromedp.Action[chromedp.Void] {
-	return chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
-		const script = `
-new Promise(resolve => {
-	let timeout;
-	const observer = new MutationObserver(() => {
-		clearTimeout(timeout);
-		timeout = setTimeout(() => {
-			observer.disconnect();
-			resolve();
-		}, %d);
-	});
-	observer.observe(document.body, { childList: true, subtree: true });
-
-	// 初始 fallback，确保 resolve 一定发生
-	timeout = setTimeout(() => {
-		observer.disconnect();
-		resolve();
-	}, %d);
-})`
-		ctx, cancel := context.WithTimeout(ctx, timeout+500*time.Millisecond)
-		defer cancel()
-
-		_, err := chromedp.Evaluate[chromedp.Void](
-			fmt.Sprintf(script, settleDelayMS, int(timeout.Milliseconds())),
-			chromedp.EvalAwaitPromise,
-		)(ctx, t)
-		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
-			return err
-		}
-		return nil
 	})
 }
